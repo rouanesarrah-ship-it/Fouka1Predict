@@ -80,7 +80,7 @@ def home():
     .footer{text-align:center;color:#888;font-size:12px;padding:20px}
     @media(max-width:800px){.kpis{grid-template-columns:1fr 1fr}.main{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr 1fr}.charts{grid-template-columns:1fr}.hero h1{font-size:30px}}
     </style></head><body>
-    <div class="topbar"><b>💧 FOUKA 1</b><span>
+    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA ULTRA PREMIUM • EN DIRECT</span><span>🟢 EN LIGNE</span></div>
     <div class="hero"><h1>Prediction du Colmatage par IA</h1><p>Station de Dessalement Fouka 1 - Tipaza | Osmose Inverse | 19 Parametres Analyses en Temps Reel</p></div>
     <div class="container">
     <div class="kpis">
