@@ -1,3 +1,19 @@
+import streamlit as st
+
+# --- حماية بكلمة سر ---
+if "auth" not in st.session_state:
+    st.session_state.auth = False
+
+if not st.session_state.auth:
+    st.title("🔒 FOUKA 1 - Accès Protégé")
+    password = st.text_input("Mot de passe :", type="password")
+    if st.button("Entrer"):
+        if password == "FOUKA12026":
+            st.session_state.auth = True
+            st.rerun()
+        else:
+            st.error("Mot de passe incorrect")
+    st.stop()
 import os
 from flask import Flask, render_template_string, request, Response, session
 import numpy as np, pandas as pd, io, json
