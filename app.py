@@ -156,4 +156,7 @@ def home():
     """
     html=html.replace("__R2__",f"{r2:.3f}").replace("__MAE__",f"{mae:.2f}").replace("__INPUTS__",inputs).replace("__COLOR__",color).replace("__BG__",bg).replace("__EMOJI__",emoji).replace("__PRED__",f"{pred:.1f}").replace("__STATUS__",status).replace("__COL__",f"{colmatage:.1f}").replace("__MSG__",msg).replace("__JOURS__",str(jours_restants)).replace("__HIST__",hist_html).replace("__TABLE__",table_html).replace("__TEMP__",json.dumps(df['Temperature'].round(1).tolist())).replace("__PRESS__",json.dumps(df['Pression'].round(1).tolist())).replace("__SDI__",json.dumps(df['SDI'].round(2).tolist())).replace("__CIP__",json.dumps(df['Jours_Depuis_CIP'].round(0).tolist())).replace("__IMP_L__",imp_labels).replace("__IMP_V__",imp_values)
     return render_template_string(html)
-if __name__=='__main__': app.run(host='0.0.0.0',port=10000)
+import os
+if __name__=='__main__':
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host='0.0.0.0', port=port)
