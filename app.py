@@ -1,26 +1,11 @@
-import streamlit as st
-
-# --- حماية بكلمة سر ---
-if "auth" not in st.session_state:
-    st.session_state.auth = False
-
-if not st.session_state.auth:
-    st.title("🔒 FOUKA 1 - Accès Protégé")
-    password = st.text_input("Mot de passe :", type="password")
-    if st.button("Entrer"):
-        if password == "FOUKA12026":
-            st.session_state.auth = True
-            st.rerun()
-        else:
-            st.error("Mot de passe incorrect")
-    st.stop()
 import os
-from flask import Flask, render_template_string, request, Response, session
+from flask import Flask, render_template_string, request, Response, session, redirect, url_for
 import numpy as np, pandas as pd, io, json
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import r2_score, mean_absolute_error
 from sklearn.model_selection import train_test_split
 app = Flask(__name__); app.secret_key = "fouka1"
+PASSWORD = "FOUKA2026"
 np.random.seed(42); n=400
 data={'Temperature':np.random.uniform(15,30,n),'Debit_Alimentation':np.random.uniform(40000,55000,n),'Debit_Permeat':np.random.uniform(18000,25000,n),'TDS':np.random.uniform(35000,39000,n),'pH':np.random.uniform(7.5,8.4,n),'Turbidite':np.random.uniform(0.1,1.5,n),'Conductivite':np.random.uniform(52000,58000,n),'SDI':np.random.uniform(2.0,4.5,n),'Chlore':np.random.uniform(0.1,0.5,n),'Pression_Entree':np.random.uniform(55,65,n),'Pression_Sortie':np.random.uniform(50,60,n),'Recovery':np.random.uniform(40,48,n),'Rejet_Sel':np.random.uniform(99.0,99.7,n),'Age_Membrane':np.random.uniform(0.5,5,n),'Jours_Depuis_CIP':np.random.uniform(0,90,n),'Pression_Osmotique':np.random.uniform(25,30,n),'Durete':np.random.uniform(6000,7500,n),'Alcalinite':np.random.uniform(100,150,n)}
 data['DeltaP']=data['Pression_Entree']-data['Pression_Sortie']
@@ -37,11 +22,47 @@ imp_values = json.dumps([round(float(x[1]),2) for x in imp[:8]])
 
 @app.route('/download')
 def download():
+    if not session.get('logged'): return redirect('/')
     out=io.StringIO(); df.to_csv(out,index=False)
     return Response(out.getvalue(), mimetype='text/csv', headers={'Content-Disposition':'attachment;filename=fouka1_ultra.csv'})
 
+@app.route('/logout')
+def logout():
+    session.clear()
+    return redirect('/')
+
 @app.route('/', methods=['GET','POST'])
+def login():
+    if session.get('logged'):
+        return redirect('/app')
+    err=""
+    if request.method=='POST':
+        if request.form.get('password')==PASSWORD:
+            session['logged']=True
+            return redirect('/app')
+        else:
+            err="Mot de passe incorrect"
+    return render_template_string("""
+    <html><head><title>FOUKA 1</title><meta name="viewport" content="width=device-width,initial-scale=1">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
+    <style>*{box-sizing:border-box;font-family:'Poppins',Arial} body{margin:0;background:#eef2f7;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+    .box{background:white;border-radius:20px;padding:35px;max-width:420px;width:100%;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.1)}
+    .box h1{color:#1a237e;margin:0;font-size:32px} .box p{color:#666;font-size:14px}
+    input{width:100%;padding:14px;border:1px solid #ddd;border-radius:12px;margin-top:15px;font-size:15px;text-align:center}
+    button{background:linear-gradient(90deg,#2979ff,#7c4dff);color:white;border:none;padding:14px;width:100%;border-radius:50px;font-size:16px;font-weight:800;cursor:pointer;margin-top:15px}
+    .err{color:red;font-size:13px;margin-top:10px} .badge{background:#e8f5e9;color:#00c853;padding:6px 12px;border-radius:50px;font-size:12px;font-weight:700}
+    </style></head><body><div class="box">
+    <div class="badge">🟢 EN LIGNE</div>
+    <h1>💧 FOUKA 1</h1><p>Application de Prediction Intelligente<br>Station de Dessalement Fouka 1 - Tipaza</p>
+    <p style="font-size:12px;color:#999">Cette application est protegee. Veuillez vous connecter.</p>
+    <form method="POST"><input name="password" type="password" placeholder="Mot de passe"><button>Se connecter →</button></form>
+    <div class="err">{{err}}</div><p style="font-size:11px;color:#aaa;margin-top:20px">PFE 2026 - Fouka 1 | Tipaza - Algerie</p>
+    </div></body></html>
+    """, err=err)
+
+@app.route('/app', methods=['GET','POST'])
 def home():
+    if not session.get('logged'): return redirect('/')
     defaults={'Temperature':22.5,'Debit_Alimentation':50400,'Debit_Permeat':22000,'TDS':37000,'pH':8.0,'Turbidite':0.5,'Conductivite':55000,'SDI':3.0,'Chlore':0.2,'Pression_Entree':60,'Pression_Sortie':55,'Recovery':45,'Rejet_Sel':99.5,'Age_Membrane':2,'Jours_Depuis_CIP':30,'Pression_Osmotique':27,'Durete':6800,'Alcalinite':120,'DeltaP':5}
     vals={}
     for k in features: vals[k]=float(request.form.get(k, defaults[k])) if request.method=='POST' else defaults[k]
@@ -60,7 +81,6 @@ def home():
     inputs=""
     for k in features:
         inputs+="<div class='input-box'><label>"+labels[k]+"</label><input name='"+k+"' value='"+str(vals[k])+"'></div>"
-    # TABLE EDITABLE - on genere un tableau avec des inputs
     table_df = df.tail(8).round(2)
     table_html = "<div class='table-wrap'><table class='table' id='dataTable'><thead><tr>"
     for c in table_df.columns:
@@ -72,7 +92,6 @@ def home():
             table_html += f"<td><input class='cell-input' value='{row[c]}' disabled></td>"
         table_html += "</tr>"
     table_html += "</tbody></table></div>"
-
     html="""
     <html><head><title>FOUKA 1 - ULTRA</title><meta name="viewport" content="width=device-width,initial-scale=1">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -99,7 +118,6 @@ def home():
     .result-box{border-radius:16px;padding:16px;text-align:center;background:__BG__;color:#222}
     .hist-item{background:#f8f9ff;padding:8px 12px;border-radius:10px;margin:6px 0;font-size:13px;border-left:4px solid #2979ff;color:#222}
     .charts{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:20px}
-    /* TABLE FIX - BLANC ET LISIBLE */
     .table-wrap{overflow-x:auto;background:white;border:1px solid #e0e0e0;border-radius:12px;padding:5px}
     .table{width:100%;font-size:12px;border-collapse:collapse;background:white;color:#222;min-width:900px}
     .table th{background:#2979ff;color:white;padding:10px;white-space:nowrap}
@@ -112,7 +130,7 @@ def home():
     .footer{text-align:center;color:#888;font-size:12px;padding:20px}
     @media(max-width:800px){.kpis{grid-template-columns:1fr 1fr}.main{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr 1fr}.charts{grid-template-columns:1fr}.hero h1{font-size:28px}}
     </style></head><body>
-    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA ULTRA PREMIUM • EN DIRECT</span><span>🟢 EN LIGNE</span></div>
+    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA ULTRA PREMIUM • EN DIRECT</span><span><a href="/logout" style="color:white;text-decoration:none">🚪 Deconnexion</a></span></div>
     <div class="hero"><h1>Prediction du Colmatage par IA</h1><p>Station de Dessalement Fouka 1 - Tipaza | Osmose Inverse | 19 Parametres Analyses en Temps Reel</p></div>
     <div class="container">
     <div class="kpis">
@@ -149,7 +167,6 @@ def home():
     new Chart(document.getElementById('c1'),{type:'scatter',data:{datasets:[{label:'Temp vs Press',data:pts(temp,press),backgroundColor:'#2979ff'}]}});
     new Chart(document.getElementById('c2'),{type:'scatter',data:{datasets:[{label:'SDI vs Press',data:pts(sdi,press),backgroundColor:'#ff1744'}]}});
     new Chart(document.getElementById('c3'),{type:'scatter',data:{datasets:[{label:'CIP vs Press',data:pts(cip,press),backgroundColor:'#00c853'}]}});
-    // EDIT LOGIC
     let editing=false;
     function toggleEdit(){
       editing=!editing;
