@@ -90,6 +90,8 @@ def home():
     # DeltaP auto
     vals['DeltaP'] = vals['Pression_Entree'] - vals['Pression_Sortie']
     pred=float(model.predict([[vals[k] for k in features]])[0])
+# On bloque la pression entre 55 et 70 bar, c'est la réalité de Fouka 1
+pred = max(55, min(70, pred))
     colmatage = calculer_colmatage(pred, vals['DeltaP'], vals['SDI'], vals['Jours_Depuis_CIP'])
 
     # --- NOUVEAUX SEUILS : 50% / 80% comme on a décidé ---
