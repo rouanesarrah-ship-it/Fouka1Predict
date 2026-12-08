@@ -51,6 +51,17 @@ imp_labels = json.dumps([x[0] for x in imp[:8]])
 imp_values = json.dumps([round(float(x[1] * 100), 1) for x in imp[:8]])
 
 def calculer_colmatage(pred, deltaP, sdi, jours_cip):
+    # الحساب الجديد : نعطو نقاط لكل حاجة، كيما في المدرسة
+    # SDI : 0-30 points
+    score_sdi = max(0, min(30, (sdi - 2.0) / (4.5 - 2.0) * 30))
+    # Jours depuis CIP : 0-30 points
+    score_cip = max(0, min(30, jours_cip / 90 * 30))
+    # DeltaP : 0-25 points (DeltaP normal = 3-5, dangereux = 10)
+    score_deltap = max(0, min(25, (deltaP - 3) / (10 - 3) * 25))
+    # Pression predite : 0-15 points
+    score_pred = max(0, min(15, (pred - 58) / (70 - 58) * 15))
+    total = score_sdi + score_cip + score_deltap + score_pred
+    return max(5, min(98, round(total, 1)))
     base = max(0, min(100, (pred - 58) / (70 - 58) * 100))
     if deltaP > 7:
         base += 10
