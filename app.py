@@ -93,7 +93,6 @@ def home():
 # On bloque la pression entre 55 et 70 bar, c'est la réalité de Fouka 1
 pred = max(55, min(70, pred))
     colmatage = calculer_colmatage(pred, vals['DeltaP'], vals['SDI'], vals['Jours_Depuis_CIP'])
-
     # --- NOUVEAUX SEUILS : 50% / 80% comme on a décidé ---
     if colmatage < 50:
         status="MEMBRANE PROPRE"; color="#00c853"; bg="#e8f5e9"; emoji="💎"; msg="Excellent ! Continuez la production sans souci."; action="Aucune action nécessaire"
