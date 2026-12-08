@@ -1,5 +1,5 @@
 import os
-from flask import Flask, render_template_string, request, Response, session, redirect
+from flask import Flask, render_template_string, request, Response, session, redirect, jsonify
 import numpy as np, pandas as pd, io, json
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import r2_score, mean_absolute_error
@@ -51,25 +51,58 @@ imp_labels = json.dumps([x[0] for x in imp[:8]])
 imp_values = json.dumps([round(float(x[1] * 100), 1) for x in imp[:8]])
 
 def calculer_colmatage(pred, deltaP, sdi, jours_cip):
-    # الحساب الجديد : نعطو نقاط لكل حاجة، كيما في المدرسة
-    # SDI : 0-30 points
     score_sdi = max(0, min(30, (sdi - 2.0) / (4.5 - 2.0) * 30))
-    # Jours depuis CIP : 0-30 points
     score_cip = max(0, min(30, jours_cip / 90 * 30))
-    # DeltaP : 0-25 points (DeltaP normal = 3-5, dangereux = 10)
     score_deltap = max(0, min(25, (deltaP - 3) / (10 - 3) * 25))
-    # Pression predite : 0-15 points
     score_pred = max(0, min(15, (pred - 58) / (70 - 58) * 15))
     total = score_sdi + score_cip + score_deltap + score_pred
     return max(5, min(98, round(total, 1)))
-    base = max(0, min(100, (pred - 58) / (70 - 58) * 100))
-    if deltaP > 7:
-        base += 10
-    if sdi > 3.5:
-        base += 8
-    if jours_cip > 60:
-        base += 7
-    return max(0, min(98, round(base, 1)))
+
+def predict_from_dict(data):
+    defaults = {'Temperature': 22.5, 'Debit_Alimentation': 50400, 'Debit_Permeat': 22000, 'TDS': 37000, 'pH': 8.0, 'Turbidite': 0.5, 'Conductivite': 55000, 'SDI': 3.0, 'Chlore': 0.2, 'Pression_Entree': 60, 'Pression_Sortie': 55, 'Recovery': 45, 'Rejet_Sel': 99.5, 'Age_Membrane': 2, 'Jours_Depuis_CIP': 30, 'Pression_Osmotique': 27, 'Durete': 6800, 'Alcalinite': 120}
+    vals = {}
+    for k in features:
+        try:
+            vals[k] = float(data.get(k, defaults.get(k, 0)))
+        except:
+            vals[k] = defaults.get(k, 0)
+    vals['DeltaP'] = vals['Pression_Entree'] - vals['Pression_Sortie']
+    pred = float(model.predict([[vals[k] for k in features]])[0])
+    pred = max(55, min(70, pred))
+    colmatage = calculer_colmatage(pred, vals['DeltaP'], vals['SDI'], vals['Jours_Depuis_CIP'])
+    if colmatage < 50:
+        action = "NORMAL - Continuer production"
+        status = "MEMBRANE PROPRE"
+    elif colmatage < 80:
+        action = "SURVEILLANCE - Preparer CIP"
+        status = "COLMATAGE MODERE"
+    else:
+        action = "URGENT - Faire CIP MAINTENANT"
+        status = "COLMATAGE ELEVE - NETTOYAGE URGENT"
+    return pred, colmatage, status, action, vals
+
+# ===== NOUVEAU : API POUR LE LOGICIEL DE LA STATION (SCADA) =====
+@app.route('/api/predict', methods=['POST'])
+def api_predict():
+    data = request.get_json()
+    if not data:
+        return jsonify({"erreur": "Aucune donnee recue, envoyez du JSON"}), 400
+    try:
+        pred, colmatage, status, action, vals = predict_from_dict(data)
+        return jsonify({
+            "station": "Fouka 1",
+            "colmatage_%": colmatage,
+            "pression_predite_bar": round(pred, 1),
+            "status": status,
+            "action": action,
+            "deltaP": round(vals['DeltaP'], 1)
+        })
+    except Exception as e:
+        return jsonify({"erreur": str(e)}), 500
+
+@app.route('/api/health', methods=['GET'])
+def api_health():
+    return jsonify({"status": "OK", "station": "Fouka 1", "modele": "RandomForest", "R2": round(float(r2), 3)})
 
 @app.route('/download')
 def download():
@@ -105,8 +138,8 @@ def login():
     button{background:linear-gradient(90deg,#2979ff,#7c4dff);color:white;border:none;padding:14px;width:100%;border-radius:50px;font-size:16px;font-weight:800;cursor:pointer;margin-top:15px}
     .err{color:red;font-size:13px;margin-top:10px} .badge{background:#e8f5e9;color:#00c853;padding:6px 12px;border-radius:50px;font-size:12px;font-weight:700}
     </style></head><body><div class="box">
-    <div class="badge">🟢 EN LIGNE - VERSION AMELIOREE</div>
-    <h1>💧 FOUKA 1</h1><p>Prediction Intelligente du Colmatage<br>Station Fouka 1 - Tipaza</p>
+    <div class="badge">🟢 EN LIGNE - V3 CONNECTEE SCADA</div>
+    <h1>💧 FOUKA 1</h1><p>Prediction Intelligente du Colmatage<br>Station Fouka 1 - Tipaza | Connectee au SCADA</p>
     <form method="POST"><input name="password" type="password" placeholder="Mot de passe"><button>Se connecter →</button></form>
     <div class="err">{{err}}</div><p style="font-size:11px;color:#aaa;margin-top:20px">PFE 2026 - Fouka 1 | Tipaza - Algerie</p>
     </div></body></html>""", err=err)
@@ -126,32 +159,24 @@ def home():
         except:
             vals[k] = defaults[k]
     vals['DeltaP'] = vals['Pression_Entree'] - vals['Pression_Sortie']
-    pred = float(model.predict([[vals[k] for k in features]])[0])
-    pred = max(55, min(70, pred))
-    colmatage = calculer_colmatage(pred, vals['DeltaP'], vals['SDI'], vals['Jours_Depuis_CIP'])
+    pred, colmatage, status, action, _ = predict_from_dict(vals)
     if colmatage < 50:
-        status = "MEMBRANE PROPRE"
         color = "#00c853"
         bg = "#e8f5e9"
         emoji = "💎"
         msg = "Excellent ! Continuez la production sans souci."
-        action = "Aucune action necessaire"
         jours_restants = max(1, int((80 - colmatage) / 1.2))
     elif colmatage < 80:
-        status = "COLMATAGE MODERE"
         color = "#ff8f00"
         bg = "#fff8e1"
         emoji = "⚠️"
         msg = "Attention ! Surveillez chaque jour et preparez le lavage."
-        action = "Preparer CIP dans les prochains jours"
         jours_restants = max(1, int((80 - colmatage) / 1.2))
     else:
-        status = "COLMATAGE ELEVE - NETTOYAGE URGENT"
         color = "#d50000"
         bg = "#ffebee"
         emoji = "🚨"
         msg = "URGENT ! Lavage chimique CIP necessaire AUJOURD'HUI !"
-        action = "Faire CIP MAINTENANT - Risque d'arret"
         jours_restants = 0
     hist = session.get('hist', [])
     if request.method == 'POST':
@@ -176,7 +201,7 @@ def home():
         table_html += "</tr>"
     table_html += "</tbody></table></div>"
     html = """
-    <html><head><title>FOUKA 1 - ULTRA V2</title><meta name="viewport" content="width=device-width,initial-scale=1">
+    <html><head><title>FOUKA 1 - V3 SCADA</title><meta name="viewport" content="width=device-width,initial-scale=1">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
     <style>
@@ -206,11 +231,12 @@ def home():
     .table th{background:#2979ff;color:white;padding:10px;white-space:nowrap}
     .table td{padding:4px;text-align:center;border-bottom:1px solid #eee;background:white;color:#222}
     .cell-input{width:90px;border:1px solid transparent;background:transparent;text-align:center;padding:6px;color:#222;font-size:12px}
+    .api-box{background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:15px;margin-top:20px;text-align:left;font-size:13px}
     .footer{text-align:center;color:#888;font-size:12px;padding:20px}
     @media(max-width:800px){.kpis{grid-template-columns:1fr 1fr}.main{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr 1fr}.charts{grid-template-columns:1fr}.hero h1{font-size:28px}}
     </style></head><body>
-    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA V2 AMELIOREE • EN DIRECT</span><span><a href="/logout" style="color:white;text-decoration:none">🚪 Deconnexion</a></span></div>
-    <div class="hero"><h1>Prediction du Colmatage par IA</h1><p>Station Fouka 1 - Tipaza | Osmose Inverse | 19 Parametres | Seuils : 50% / 80%</p></div>
+    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA V3 CONNECTEE SCADA • EN DIRECT</span><span><a href="/logout" style="color:white;text-decoration:none">🚪 Deconnexion</a></span></div>
+    <div class="hero"><h1>Prediction du Colmatage par IA</h1><p>Station Fouka 1 - Tipaza | Connectee au logiciel SCADA | 19 Parametres | Seuils : 50% / 80%</p></div>
     <div class="container">
     <div class="kpis">
     <div class="kpi"><b>__R2__</b><span>PRECISION R²</span></div>
@@ -225,14 +251,15 @@ def home():
     <div class="panel"><h3>🎯 Resultat IA</h3><div class="gauge"><div class="gauge-inner"><span>COLMATAGE</span><b>__COL__%</b><span style="color:__COLOR__">__STATUS__</span></div></div><div class="result-box"><div style="font-size:28px">__EMOJI__</div><b>Pression predite: __PRED__ bar</b><p style="font-size:13px">__MSG__</p></div><div class="action-box">👉 ACTION : __ACTION__</div></div>
     <div class="panel" style="margin-top:15px"><h3>🕒 Historique</h3>__HIST__</div>
     </div></div>
+    <div class="api-box"><h3>🔌 Connexion SCADA - Pour l'ingenieur de la station</h3><p><b>URL API :</b> https://fouka1predict.onrender.com/api/predict</p><p><b>Methode :</b> POST avec JSON : {"SDI": 3.2, "Jours_Depuis_CIP": 35, "Turbidite": 0.7, "Pression_Entree": 62, "Pression_Sortie": 56}</p><p><b>Reponse :</b> {"colmatage_%": 55, "action": "SURVEILLANCE - Preparer CIP"}</p><p><b>Test connexion :</b> https://fouka1predict.onrender.com/api/health</p></div>
     <div class="charts">
-    <div class="panel"><h4>🏆 Quels Parametres Causent le Colmatage ?</h4><canvas id="imp"></canvas><p style="font-size:12px;color:#777">Le SDI et les jours depuis CIP sont les plus dangereux !</p></div>
+    <div class="panel"><h4>🏆 Quels Parametres Causent le Colmatage ?</h4><canvas id="imp"></canvas></div>
     <div class="panel"><h4>📈 Pression vs Temperature</h4><canvas id="c1"></canvas></div>
     <div class="panel"><h4>📊 Pression vs SDI</h4><canvas id="c2"></canvas></div>
     <div class="panel"><h4>🧹 Pression vs Jours depuis CIP</h4><canvas id="c3"></canvas></div>
     </div>
     <div class="panel" style="margin-top:20px"><h3>📋 Dernieres Donnees</h3>__TABLE__<br><center><a href="/download"><button style="background:#00c853;color:white;border:none;padding:12px 25px;border-radius:50px;font-weight:700;cursor:pointer">⬇️ Telecharger CSV Complet</button></a></center></div>
-    </div><div class="footer">PFE 2026 - Fouka 1 V2 Amelioree | Tipaza - Algerie</div>
+    </div><div class="footer">PFE 2026 - Fouka 1 V3 Connectee SCADA | Tipaza - Algerie</div>
     <script>
     var temp=__TEMP__; var press=__PRESS__; var sdi=__SDI__; var cip=__CIP__;
     function pts(a,b){var r=[];for(var i=0;i<a.length;i++){r.push({x:a[i],y:b[i]})}return r}
