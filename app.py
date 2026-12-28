@@ -1,288 +1,1392 @@
+
 import os
-from flask import Flask, render_template_string, request, Response, session, redirect, jsonify
-import numpy as np, pandas as pd, io, json
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import r2_score, mean_absolute_error
-from sklearn.model_selection import train_test_split
+import io
+import json
+import joblib
+import numpy as np
+import pandas as pd
+
+from flask import (
+    Flask, render_template_string, request,
+    redirect, url_for, session, jsonify, send_file
+)
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "fouka1-secret-change-moi")
-PASSWORD = os.environ.get("APP_PASSWORD", "FOUKA2026")
+app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key")
 
-if os.path.exists("fouka1.csv"):
-    df = pd.read_csv("fouka1.csv")
-    if 'DeltaP' not in df.columns:
-        df['DeltaP'] = df['Pression_Entree'] - df['Pression_Sortie']
-else:
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "FOUKA2026")
+
+MODEL_PATH = "fouka1_random_forest.pkl"
+METADATA_PATH = "metadata.json"
+
+FEATURES = [
+    "Temperature",
+    "SDI",
+    "Turbidity",
+    "Pressure_Drop",
+    "Days_since_CIP",
+    "Membrane_Age"
+]
+
+# --------------------------------------------------
+# LOAD MODEL AND METADATA
+# --------------------------------------------------
+
+model = None
+metadata = {}
+
+try:
+    if os.path.exists(MODEL_PATH):
+        model = joblib.load(MODEL_PATH)
+
+    if os.path.exists(METADATA_PATH):
+        with open(METADATA_PATH, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+
+except Exception as error:
+    print("Model loading error:", error)
+
+
+# --------------------------------------------------
+# SYNTHETIC EDUCATIONAL DATA
+# --------------------------------------------------
+
+def generate_demo_data():
+
     np.random.seed(42)
-    n = 800
-    data = {
-        'Temperature': np.random.uniform(15, 30, n),
-        'Debit_Alimentation': np.random.uniform(40000, 55000, n),
-        'Debit_Permeat': np.random.uniform(18000, 25000, n),
-        'TDS': np.random.uniform(35000, 39000, n),
-        'pH': np.random.uniform(7.5, 8.4, n),
-        'Turbidite': np.random.uniform(0.1, 1.5, n),
-        'Conductivite': np.random.uniform(52000, 58000, n),
-        'SDI': np.random.uniform(2.0, 4.5, n),
-        'Chlore': np.random.uniform(0.1, 0.5, n),
-        'Pression_Entree': np.random.uniform(55, 65, n),
-        'Pression_Sortie': np.random.uniform(50, 60, n),
-        'Recovery': np.random.uniform(40, 48, n),
-        'Rejet_Sel': np.random.uniform(99.0, 99.7, n),
-        'Age_Membrane': np.random.uniform(0.5, 5, n),
-        'Jours_Depuis_CIP': np.random.uniform(0, 90, n),
-        'Pression_Osmotique': np.random.uniform(25, 30, n),
-        'Durete': np.random.uniform(6000, 7500, n),
-        'Alcalinite': np.random.uniform(100, 150, n)
+    n = 500
+
+    data = pd.DataFrame({
+        "Temperature": np.random.uniform(15, 32, n),
+        "SDI": np.random.uniform(1, 6, n),
+        "Turbidity": np.random.uniform(0.1, 2.5, n),
+        "Pressure_Drop": np.random.uniform(1, 5, n),
+        "Days_since_CIP": np.random.randint(1, 121, n),
+        "Membrane_Age": np.random.randint(1, 61, n)
+    })
+
+    noise = np.random.normal(0, 4, n)
+
+    data["Fouling_Index"] = (
+        3 * data["SDI"]
+        + 4 * data["Turbidity"]
+        + 0.20 * data["Days_since_CIP"]
+        + 0.35 * data["Membrane_Age"]
+        + 2 * data["Pressure_Drop"]
+        + noise
+    )
+
+    data["Fouling_Index"] = data["Fouling_Index"].clip(0, 100)
+
+    return data
+
+
+demo_data = generate_demo_data()
+
+
+# --------------------------------------------------
+# HTML TEMPLATE
+# --------------------------------------------------
+
+TEMPLATE = """
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>FOUKA 1 | Plateforme de prédiction</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: #f3f7fc;
+    color: #243447;
+}
+
+.layout {
+    display: flex;
+    min-height: 100vh;
+}
+
+.sidebar {
+    width: 250px;
+    background: #ffffff;
+    border-right: 1px solid #e2eaf3;
+    padding: 25px 16px;
+    position: fixed;
+    height: 100vh;
+    overflow-y: auto;
+}
+
+.logo {
+    color: #1769aa;
+    font-size: 23px;
+    font-weight: bold;
+    margin-bottom: 8px;
+}
+
+.subtitle {
+    font-size: 12px;
+    color: #8092a8;
+    margin-bottom: 35px;
+}
+
+.menu-title {
+    font-size: 11px;
+    color: #91a0b2;
+    margin: 22px 10px 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.menu button {
+    display: block;
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+    padding: 13px 12px;
+    margin: 4px 0;
+    border-radius: 8px;
+    color: #53677e;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.menu button:hover,
+.menu button.active {
+    background: #eaf4ff;
+    color: #1769aa;
+    font-weight: bold;
+}
+
+.main {
+    margin-left: 250px;
+    width: calc(100% - 250px);
+    padding: 30px;
+}
+
+.topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 28px;
+    gap: 15px;
+}
+
+.topbar h1 {
+    font-size: 25px;
+    color: #20364d;
+}
+
+.status {
+    background: #eaf4ff;
+    color: #1769aa;
+    padding: 9px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+}
+
+.notice {
+    background: #fff8e8;
+    border: 1px solid #f1dfb7;
+    color: #795d20;
+    padding: 13px 16px;
+    border-radius: 9px;
+    margin-bottom: 22px;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.section {
+    display: none;
+}
+
+.section.active {
+    display: block;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 17px;
+    margin-bottom: 24px;
+}
+
+.card {
+    background: white;
+    border: 1px solid #e5edf5;
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 3px 12px rgba(40, 80, 120, 0.04);
+}
+
+.card-label {
+    color: #8191a5;
+    font-size: 13px;
+    margin-bottom: 12px;
+}
+
+.card-value {
+    color: #1769aa;
+    font-size: 26px;
+    font-weight: bold;
+}
+
+.panel {
+    background: white;
+    border: 1px solid #e5edf5;
+    border-radius: 12px;
+    padding: 23px;
+    margin-bottom: 22px;
+}
+
+.panel h2 {
+    font-size: 18px;
+    margin-bottom: 18px;
+    color: #20364d;
+}
+
+.panel p {
+    color: #60748a;
+    line-height: 1.7;
+    font-size: 14px;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 17px;
+}
+
+.field label {
+    display: block;
+    color: #53677e;
+    font-size: 13px;
+    margin-bottom: 7px;
+}
+
+.field input {
+    width: 100%;
+    padding: 11px;
+    border: 1px solid #d8e3ef;
+    border-radius: 7px;
+    font-size: 14px;
+}
+
+.field input:focus {
+    outline: none;
+    border-color: #4595d6;
+}
+
+.primary-btn {
+    border: none;
+    background: #247fc1;
+    color: white;
+    padding: 12px 22px;
+    border-radius: 7px;
+    cursor: pointer;
+    margin-top: 18px;
+    font-size: 14px;
+}
+
+.primary-btn:hover {
+    background: #1769aa;
+}
+
+.result {
+    margin-top: 18px;
+    padding: 17px;
+    background: #edf6ff;
+    border-radius: 9px;
+    color: #195b91;
+    line-height: 1.8;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+th, td {
+    padding: 12px;
+    text-align: left;
+    border-bottom: 1px solid #edf1f6;
+}
+
+th {
+    color: #1769aa;
+    background: #f3f8fd;
+}
+
+canvas {
+    max-height: 330px;
+}
+
+.footer {
+    color: #9aa8b7;
+    text-align: center;
+    font-size: 12px;
+    padding: 25px;
+}
+
+.login-box {
+    max-width: 400px;
+    margin: 100px auto;
+    background: white;
+    padding: 35px;
+    border-radius: 13px;
+    box-shadow: 0 5px 25px rgba(0,0,0,0.07);
+}
+
+.login-box input {
+    width: 100%;
+    padding: 12px;
+    margin-top: 15px;
+    border: 1px solid #d8e3ef;
+    border-radius: 7px;
+}
+
+.error {
+    color: #c0392b;
+    margin-top: 12px;
+    font-size: 13px;
+}
+
+@media(max-width: 800px) {
+    .sidebar {
+        width: 190px;
     }
-    data['DeltaP'] = data['Pression_Entree'] - data['Pression_Sortie']
-    data['Pression'] = 58 + 0.4 * (data['Temperature'] - 20) + 2.5 * data['SDI'] + 1.5 * data['Turbidite'] + 0.12 * data['Jours_Depuis_CIP'] + 0.8 * data['Age_Membrane'] + np.random.normal(0, 1.5, n)
-    df = pd.DataFrame(data)
 
-features = ['Temperature', 'Debit_Alimentation', 'Debit_Permeat', 'TDS', 'pH', 'Turbidite', 'Conductivite', 'SDI', 'Chlore', 'Pression_Entree', 'Pression_Sortie', 'Recovery', 'Rejet_Sel', 'Age_Membrane', 'Jours_Depuis_CIP', 'Pression_Osmotique', 'Durete', 'Alcalinite', 'DeltaP']
-X = df[features]
-y = df['Pression']
-X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-model = RandomForestRegressor(n_estimators=100, random_state=42)
-model.fit(X_train, y_train)
-r2 = r2_score(y_test, model.predict(X_test))
-mae = mean_absolute_error(y_test, model.predict(X_test))
-imp = sorted(zip(features, model.feature_importances_), key=lambda x: x[1], reverse=True)
-imp_labels = json.dumps([x[0] for x in imp[:8]])
-imp_values = json.dumps([round(float(x[1] * 100), 1) for x in imp[:8]])
+    .main {
+        margin-left: 190px;
+        width: calc(100% - 190px);
+        padding: 18px;
+    }
+}
 
-def calculer_colmatage(pred, deltaP, sdi, jours_cip):
-    score_sdi = max(0, min(30, (sdi - 2.0) / (4.5 - 2.0) * 30))
-    score_cip = max(0, min(30, jours_cip / 90 * 30))
-    score_deltap = max(0, min(25, (deltaP - 3) / (10 - 3) * 25))
-    score_pred = max(0, min(15, (pred - 58) / (70 - 58) * 15))
-    total = score_sdi + score_cip + score_deltap + score_pred
-    return max(5, min(98, round(total, 1)))
+@media(max-width: 600px) {
+    .layout {
+        display: block;
+    }
 
-def predict_from_dict(data):
-    defaults = {'Temperature': 22.5, 'Debit_Alimentation': 50400, 'Debit_Permeat': 22000, 'TDS': 37000, 'pH': 8.0, 'Turbidite': 0.5, 'Conductivite': 55000, 'SDI': 3.0, 'Chlore': 0.2, 'Pression_Entree': 60, 'Pression_Sortie': 55, 'Recovery': 45, 'Rejet_Sel': 99.5, 'Age_Membrane': 2, 'Jours_Depuis_CIP': 30, 'Pression_Osmotique': 27, 'Durete': 6800, 'Alcalinite': 120}
-    vals = {}
-    for k in features:
-        try:
-            vals[k] = float(data.get(k, defaults.get(k, 0)))
-        except:
-            vals[k] = defaults.get(k, 0)
-    vals['DeltaP'] = vals['Pression_Entree'] - vals['Pression_Sortie']
-    pred = float(model.predict([[vals[k] for k in features]])[0])
-    pred = max(55, min(70, pred))
-    colmatage = calculer_colmatage(pred, vals['DeltaP'], vals['SDI'], vals['Jours_Depuis_CIP'])
-    if colmatage < 50:
-        action = "NORMAL - Continuer production"
-        status = "MEMBRANE PROPRE"
-    elif colmatage < 80:
-        action = "SURVEILLANCE - Preparer CIP"
-        status = "COLMATAGE MODERE"
-    else:
-        action = "URGENT - Faire CIP MAINTENANT"
-        status = "COLMATAGE ELEVE - NETTOYAGE URGENT"
-    return pred, colmatage, status, action, vals
+    .sidebar {
+        position: relative;
+        width: 100%;
+        height: auto;
+    }
 
-@app.route('/api/predict', methods=['POST'])
-def api_predict():
-    data = request.get_json()
-    if not data:
-        return jsonify({"erreur": "Aucune donnee recue, envoyez du JSON"}), 400
-    try:
-        pred, colmatage, status, action, vals = predict_from_dict(data)
-        return jsonify({
-            "station": "Fouka 1",
-            "colmatage_%": colmatage,
-            "pression_predite_bar": round(pred, 1),
-            "status": status,
-            "action": action,
-            "deltaP": round(vals['DeltaP'], 1)
-        })
-    except Exception as e:
-        return jsonify({"erreur": str(e)}), 500
+    .main {
+        margin-left: 0;
+        width: 100%;
+    }
+}
 
-@app.route('/api/health', methods=['GET'])
-def api_health():
-    return jsonify({"status": "OK", "station": "Fouka 1", "modele": "RandomForest", "R2": round(float(r2), 3)})
+</style>
+</head>
 
-@app.route('/download')
-def download():
-    if not session.get('logged'):
-        return redirect('/')
-    out = io.StringIO()
-    df.to_csv(out, index=False)
-    return Response(out.getvalue(), mimetype='text/csv', headers={'Content-Disposition': 'attachment;filename=fouka1_ultra.csv'})
+<body>
 
-@app.route('/logout')
-def logout():
-    session.clear()
-    return redirect('/')
+{% if not logged_in %}
 
-@app.route('/', methods=['GET', 'POST'])
-def login():
-    if session.get('logged'):
-        return redirect('/app')
-    err = ""
-    if request.method == 'POST':
-        if request.form.get('password') == PASSWORD:
-            session['logged'] = True
-            return redirect('/app')
-        else:
-            err = "Mot de passe incorrect"
-    return render_template_string("""
-    <html><head><title>FOUKA 1</title><meta name="viewport" content="width=device-width,initial-scale=1">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
-    <style>*{box-sizing:border-box;font-family:'Poppins',Arial} body{margin:0;background:#eef2f7;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
-    .box{background:white;border-radius:20px;padding:35px;max-width:420px;width:100%;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.1)}
-    .box h1{color:#1a237e;margin:0;font-size:32px} .box p{color:#666;font-size:14px}
-    input{width:100%;padding:14px;border:1px solid #ddd;border-radius:12px;margin-top:15px;font-size:15px;text-align:center}
-    button{background:linear-gradient(90deg,#2979ff,#7c4dff);color:white;border:none;padding:14px;width:100%;border-radius:50px;font-size:16px;font-weight:800;cursor:pointer;margin-top:15px}
-    .err{color:red;font-size:13px;margin-top:10px} .badge{background:#e8f5e9;color:#00c853;padding:6px 12px;border-radius:50px;font-size:12px;font-weight:700}
-    </style></head><body><div class="box">
-    <div class="badge">🟢 EN LIGNE - V3 CONNECTEE SCADA</div>
-    <h1>💧 FOUKA 1</h1><p>Prediction Intelligente du Colmatage<br>Station Fouka 1 - Tipaza | Connectee au SCADA</p>
-    <form method="POST"><input name="password" type="password" placeholder="Mot de passe"><button>Se connecter →</button></form>
-    <div class="err">{{err}}</div><p style="font-size:11px;color:#aaa;margin-top:20px">PFE 2026 - Fouka 1 | Tipaza - Algerie</p>
-    </div></body></html>""", err=err)
+<div class="login-box">
+    <h1 style="color:#1769aa;">FOUKA 1</h1>
+    <p style="margin-top:10px;color:#8092a8;">
+        Plateforme expérimentale de prédiction
+    </p>
 
-@app.route('/app', methods=['GET', 'POST'])
+    <form method="POST" action="/login">
+        <input type="password" name="password"
+               placeholder="Mot de passe" required>
+        <button class="primary-btn" style="width:100%;">
+            Se connecter
+        </button>
+    </form>
+
+    {% if error %}
+    <div class="error">{{ error }}</div>
+    {% endif %}
+</div>
+
+{% else %}
+
+<div class="layout">
+
+<aside class="sidebar">
+
+    <div class="logo">FOUKA 1</div>
+    <div class="subtitle">Système de prédiction par IA</div>
+
+    <div class="menu">
+
+        <div class="menu-title">Navigation principale</div>
+
+        <button class="active" onclick="showSection('dashboard', this)">
+            Tableau de bord
+        </button>
+
+        <button onclick="showSection('hydraulics', this)">
+            Calculs hydrauliques
+        </button>
+
+        <button onclick="showSection('membrane', this)">
+            Performance des membranes
+        </button>
+
+        <button onclick="showSection('simulation', this)">
+            Simulation du colmatage
+        </button>
+
+        <div class="menu-title">Intelligence artificielle</div>
+
+        <button onclick="showSection('prediction', this)">
+            Prédiction Random Forest
+        </button>
+
+        <button onclick="showSection('importance', this)">
+            Importance des variables
+        </button>
+
+        <button onclick="showSection('dataset', this)">
+            Base de données
+        </button>
+
+        <button onclick="showSection('about', this)">
+            À propos du projet
+        </button>
+
+        <div class="menu-title">Compte</div>
+
+        <button onclick="window.location.href='/logout'">
+            Déconnexion
+        </button>
+
+    </div>
+
+</aside>
+
+
+<main class="main">
+
+<div class="topbar">
+    <h1>Plateforme de prédiction</h1>
+    <span class="status">Prototype expérimental</span>
+</div>
+
+<div class="notice">
+    <strong>Attention :</strong>
+    Cette version utilise des données synthétiques à des fins
+    pédagogiques. Les résultats ne constituent pas une validation
+    industrielle pour la station de dessalement Fouka 1.
+</div>
+
+
+<!-- DASHBOARD -->
+
+<section id="dashboard" class="section active">
+
+    <div class="cards">
+
+        <div class="card">
+            <div class="card-label">Algorithme utilisé</div>
+            <div class="card-value" style="font-size:20px;">
+                Random Forest
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-label">Nombre d'observations</div>
+            <div class="card-value">500</div>
+        </div>
+
+        <div class="card">
+            <div class="card-label">Nombre de variables</div>
+            <div class="card-value">6</div>
+        </div>
+
+        <div class="card">
+            <div class="card-label">Coefficient R²</div>
+            <div class="card-value">{{ metrics.get('R2', 'N/D') }}</div>
+        </div>
+
+    </div>
+
+    <div class="panel">
+        <h2>Présentation du système</h2>
+        <p>
+            Cette plateforme a été développée dans le cadre d'un projet
+            de recherche portant sur l'application des méthodes
+            d'intelligence artificielle à la prédiction des performances
+            d'une station de dessalement par osmose inverse.
+        </p>
+        <br>
+        <p>
+            L'objectif expérimental est d'étudier l'influence de
+            plusieurs paramètres opérationnels sur un indice pédagogique
+            de colmatage des membranes.
+        </p>
+    </div>
+
+    <div class="panel">
+        <h2>Évaluation du modèle</h2>
+
+        <div class="cards">
+
+            <div class="card">
+                <div class="card-label">R²</div>
+                <div class="card-value">{{ metrics.get('R2', 'N/D') }}</div>
+            </div>
+
+            <div class="card">
+                <div class="card-label">MAE</div>
+                <div class="card-value">{{ metrics.get('MAE', 'N/D') }}</div>
+            </div>
+
+            <div class="card">
+                <div class="card-label">RMSE</div>
+                <div class="card-value">{{ metrics.get('RMSE', 'N/D') }}</div>
+            </div>
+
+        </div>
+
+        <p>
+            Ces métriques proviennent de l'évaluation réalisée dans
+            Google Colab sur un jeu de données synthétiques.
+            Elles ne représentent pas une validation sur des données
+            réelles de Fouka 1.
+        </p>
+    </div>
+
+</section>
+
+
+<!-- HYDRAULICS -->
+
+<section id="hydraulics" class="section">
+
+    <div class="panel">
+        <h2>Calculs hydrauliques</h2>
+
+        <p>
+            Calcul du taux de récupération et de la perte de pression
+            à partir des paramètres hydrauliques.
+        </p>
+
+        <form method="POST" action="/calculate/hydraulics">
+
+            <div class="form-grid">
+
+                <div class="field">
+                    <label>Débit d'alimentation Qf (m³/h)</label>
+                    <input type="number" step="any" name="qf"
+                           value="1000" required>
+                </div>
+
+                <div class="field">
+                    <label>Débit de perméat Qp (m³/h)</label>
+                    <input type="number" step="any" name="qp"
+                           value="450" required>
+                </div>
+
+                <div class="field">
+                    <label>Pression d'entrée (bar)</label>
+                    <input type="number" step="any" name="pf"
+                           value="60" required>
+                </div>
+
+                <div class="field">
+                    <label>Pression de sortie concentrat (bar)</label>
+                    <input type="number" step="any" name="pc"
+                           value="57" required>
+                </div>
+
+            </div>
+
+            <button class="primary-btn">Effectuer le calcul</button>
+
+        </form>
+
+        {% if hydraulic_result %}
+        <div class="result">
+            <strong>Résultats :</strong><br>
+            Débit de concentrat : {{ hydraulic_result.qc }} m³/h<br>
+            Taux de récupération : {{ hydraulic_result.recovery }} %<br>
+            Différence de pression ΔP : {{ hydraulic_result.dp }} bar
+        </div>
+        {% endif %}
+
+        {% if hydraulic_error %}
+        <div class="result">{{ hydraulic_error }}</div>
+        {% endif %}
+
+    </div>
+
+</section>
+
+
+<!-- MEMBRANE -->
+
+<section id="membrane" class="section">
+
+    <div class="panel">
+
+        <h2>Performance des membranes</h2>
+
+        <p>
+            Calcul du flux de perméat, de la perméabilité hydraulique
+            apparente et du rejet apparent basé sur les valeurs de TDS.
+        </p>
+
+        <form method="POST" action="/calculate/membrane">
+
+            <div class="form-grid">
+
+                <div class="field">
+                    <label>Débit de perméat (m³/h)</label>
+                    <input type="number" step="any" name="permeate"
+                           value="450" required>
+                </div>
+
+                <div class="field">
+                    <label>Surface membranaire (m²)</label>
+                    <input type="number" step="any" name="area"
+                           value="40000" required>
+                </div>
+
+                <div class="field">
+                    <label>NDP supposée (bar)</label>
+                    <input type="number" step="any" name="ndp"
+                           value="15" required>
+                </div>
+
+                <div class="field">
+                    <label>TDS alimentation (mg/L)</label>
+                    <input type="number" step="any" name="tdsf"
+                           value="35000" required>
+                </div>
+
+                <div class="field">
+                    <label>TDS perméat (mg/L)</label>
+                    <input type="number" step="any" name="tdsp"
+                           value="200" required>
+                </div>
+
+            </div>
+
+            <button class="primary-btn">Calculer les performances</button>
+
+        </form>
+
+        {% if membrane_result %}
+        <div class="result">
+            <strong>Résultats :</strong><br>
+            Flux : {{ membrane_result.flux }} L/m²/h<br>
+            Perméabilité hydraulique apparente :
+            {{ membrane_result.permeability }} L/m²/h/bar<br>
+            Rejet apparent basé sur le TDS :
+            {{ membrane_result.rejection }} %
+            <br><br>
+            <small>
+            La NDP est une valeur saisie et supposée.
+            La perméabilité obtenue n'est pas normalisée.
+            Le TDS est utilisé ici comme approximation de la concentration.
+            </small>
+        </div>
+        {% endif %}
+
+        {% if membrane_error %}
+        <div class="result">{{ membrane_error }}</div>
+        {% endif %}
+
+    </div>
+
+</section>
+
+
+<!-- SIMULATION -->
+
+<section id="simulation" class="section">
+
+    <div class="panel">
+        <h2>Simulation illustrative du colmatage</h2>
+
+        <p>
+            Cette courbe représente une relation illustrative entre
+            un indice de colmatage simulé et la perméabilité.
+            Elle ne constitue pas une relation expérimentale mesurée
+            à Fouka 1.
+        </p>
+
+        <canvas id="simulationChart"></canvas>
+    </div>
+
+    <div class="panel">
+        <h2>Interprétation</h2>
+        <p>
+            Dans cette simulation, l'augmentation de l'indice de
+            colmatage s'accompagne d'une diminution de la perméabilité.
+            Cette représentation permet d'illustrer l'effet possible
+            du colmatage sur les performances hydrauliques d'une membrane.
+        </p>
+    </div>
+
+</section>
+
+
+<!-- PREDICTION -->
+
+<section id="prediction" class="section">
+
+    <div class="panel">
+
+        <h2>Prédiction par Random Forest</h2>
+
+        <p>
+            Saisissez les paramètres d'entrée pour obtenir une
+            prédiction de l'indice synthétique de colmatage.
+        </p>
+
+        {% if not model_loaded %}
+        <div class="result">
+            Le modèle n'a pas pu être chargé.
+            Vérifiez la présence du fichier
+            fouka1_random_forest.pkl.
+        </div>
+        {% else %}
+
+        <form method="POST" action="/predict">
+
+            <div class="form-grid">
+
+                <div class="field">
+                    <label>Température (°C)</label>
+                    <input type="number" step="any" name="Temperature"
+                           value="25" required>
+                </div>
+
+                <div class="field">
+                    <label>SDI</label>
+                    <input type="number" step="any" name="SDI"
+                           value="4" required>
+                </div>
+
+                <div class="field">
+                    <label>Turbidité (NTU)</label>
+                    <input type="number" step="any" name="Turbidity"
+                           value="1.5" required>
+                </div>
+
+                <div class="field">
+                    <label>Différence de pression (bar)</label>
+                    <input type="number" step="any" name="Pressure_Drop"
+                           value="3.5" required>
+                </div>
+
+                <div class="field">
+                    <label>Jours depuis le dernier CIP</label>
+                    <input type="number" name="Days_since_CIP"
+                           value="60" required>
+                </div>
+
+                <div class="field">
+                    <label>Âge de la membrane (mois)</label>
+                    <input type="number" name="Membrane_Age"
+                           value="30" required>
+                </div>
+
+            </div>
+
+            <button class="primary-btn">Lancer la prédiction</button>
+
+        </form>
+
+        {% endif %}
+
+        {% if prediction_result is not none %}
+        <div class="result">
+            <strong>Résultat de la prédiction :</strong><br>
+            Indice synthétique de colmatage :
+            <strong>{{ prediction_result }}</strong>
+            <br><br>
+            <small>
+            Cette valeur est un indice issu du modèle entraîné
+            sur des données synthétiques. Elle ne doit pas être
+            interprétée comme un pourcentage réel de colmatage.
+            </small>
+        </div>
+        {% endif %}
+
+        {% if prediction_error %}
+        <div class="result">{{ prediction_error }}</div>
+        {% endif %}
+
+    </div>
+
+</section>
+
+
+<!-- FEATURE IMPORTANCE -->
+
+<section id="importance" class="section">
+
+    <div class="panel">
+        <h2>Importance des variables</h2>
+
+        <p>
+            Importance calculée à partir du modèle Random Forest chargé.
+            Elle indique la contribution des variables aux prédictions
+            du modèle, et non une relation de causalité.
+        </p>
+
+        {% if importances %}
+        <canvas id="importanceChart"></canvas>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Variable</th>
+                    <th>Importance</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in importances %}
+                <tr>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.value }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p>Les importances ne sont pas disponibles.</p>
+        {% endif %}
+
+    </div>
+
+</section>
+
+
+<!-- DATASET -->
+
+<section id="dataset" class="section">
+
+    <div class="panel">
+
+        <h2>Base de données expérimentale simulée</h2>
+
+        <p>
+            Aperçu des premières observations du jeu de données
+            synthétique utilisé pour l'apprentissage.
+        </p>
+
+        <br>
+
+        <a href="/download">
+            <button class="primary-btn">Télécharger le fichier CSV</button>
+        </a>
+
+        <br><br>
+
+        <div style="overflow-x:auto;">
+            {{ dataset_html | safe }}
+        </div>
+
+    </div>
+
+</section>
+
+
+<!-- ABOUT -->
+
+<section id="about" class="section">
+
+    <div class="panel">
+
+        <h2>À propos du projet</h2>
+
+        <p>
+            <strong>Titre :</strong><br>
+            Application des méthodes d'intelligence artificielle
+            pour la prédiction des performances d'une station
+            de dessalement : focus sur le colmatage des membranes,
+            cas de Fouka 1.
+        </p>
+
+        <br>
+
+        <p>
+            <strong>Méthode d'apprentissage :</strong>
+            Random Forest Regressor.
+        </p>
+
+        <br>
+
+        <p>
+            <strong>Variables d'entrée :</strong>
+            Température, SDI, turbidité, différence de pression,
+            jours depuis le dernier nettoyage CIP et âge de la membrane.
+        </p>
+
+        <br>
+
+        <p>
+            <strong>Variable cible :</strong>
+            Fouling_Index, indice synthétique de colmatage.
+        </p>
+
+        <br>
+
+        <p>
+            <strong>Nature des données :</strong>
+            données synthétiques à visée pédagogique.
+        </p>
+
+        <br>
+
+        <p>
+            <strong>Limite :</strong>
+            Une validation sur des données historiques réelles
+            de la station est nécessaire avant toute utilisation
+            opérationnelle.
+        </p>
+
+    </div>
+
+</section>
+
+
+<div class="footer">
+    FOUKA 1 — Prototype expérimental de recherche
+    <br>
+    Intelligence artificielle et dessalement par osmose inverse
+</div>
+
+</main>
+</div>
+
+
+<script>
+
+function showSection(id, button) {
+
+    document.querySelectorAll(".section").forEach(section => {
+        section.classList.remove("active");
+    });
+
+    document.getElementById(id).classList.add("active");
+
+    document.querySelectorAll(".menu button").forEach(btn => {
+        btn.classList.remove("active");
+    });
+
+    button.classList.add("active");
+}
+
+
+new Chart(document.getElementById("simulationChart"), {
+    type: "line",
+    data: {
+        labels: [0, 10, 20, 30, 40, 50, 60],
+        datasets: [{
+            label: "Perméabilité illustrative",
+            data: [0.75, 0.71, 0.66, 0.60, 0.54, 0.47, 0.39],
+            borderWidth: 3,
+            tension: 0.25
+        }]
+    },
+    options: {
+        responsive: true,
+        plugins: {
+            legend: { display: true }
+        },
+        scales: {
+            x: {
+                title: {
+                    display: true,
+                    text: "Indice de colmatage simulé (%)"
+                }
+            },
+            y: {
+                title: {
+                    display: true,
+                    text: "Perméabilité illustrative"
+                }
+            }
+        }
+    }
+});
+
+
+{% if importances %}
+
+new Chart(document.getElementById("importanceChart"), {
+    type: "bar",
+    data: {
+        labels: {{ importance_labels | tojson }},
+        datasets: [{
+            label: "Importance des variables",
+            data: {{ importance_values | tojson }},
+            borderWidth: 1
+        }]
+    },
+    options: {
+        indexAxis: "y",
+        responsive: true
+    }
+});
+
+{% endif %}
+
+</script>
+
+{% endif %}
+
+</body>
+</html>
+"""
+
+
+# --------------------------------------------------
+# DASHBOARD RENDERING
+# --------------------------------------------------
+
+def render_dashboard(
+    hydraulic_result=None,
+    hydraulic_error=None,
+    membrane_result=None,
+    membrane_error=None,
+    prediction_result=None,
+    prediction_error=None
+):
+
+    metrics = metadata.get("metrics", {})
+
+    importances = []
+
+    if model is not None and hasattr(model, "feature_importances_"):
+
+        values = model.feature_importances_
+
+        importances = [
+            {
+                "name": name,
+                "value": round(float(value), 4)
+            }
+            for name, value in zip(FEATURES, values)
+        ]
+
+        importances.sort(
+            key=lambda x: x["value"],
+            reverse=True
+        )
+
+    dataset_html = demo_data.head(10).round(3).to_html(
+        index=False,
+        classes="table",
+        border=0
+    )
+
+    return render_template_string(
+        TEMPLATE,
+        logged_in=True,
+        error=None,
+        metrics=metrics,
+        model_loaded=model is not None,
+        importances=importances,
+        importance_labels=[x["name"] for x in importances],
+        importance_values=[x["value"] for x in importances],
+        dataset_html=dataset_html,
+        hydraulic_result=hydraulic_result,
+        hydraulic_error=hydraulic_error,
+        membrane_result=membrane_result,
+        membrane_error=membrane_error,
+        prediction_result=prediction_result,
+        prediction_error=prediction_error
+    )
+
+
+# --------------------------------------------------
+# LOGIN AND HOME
+# --------------------------------------------------
+
+@app.route("/")
 def home():
-    if not session.get('logged'):
-        return redirect('/')
-    defaults = {'Temperature': 22.5, 'Debit_Alimentation': 50400, 'Debit_Permeat': 22000, 'TDS': 37000, 'pH': 8.0, 'Turbidite': 0.5, 'Conductivite': 55000, 'SDI': 3.0, 'Chlore': 0.2, 'Pression_Entree': 60, 'Pression_Sortie': 55, 'Recovery': 45, 'Rejet_Sel': 99.5, 'Age_Membrane': 2, 'Jours_Depuis_CIP': 30, 'Pression_Osmotique': 27, 'Durete': 6800, 'Alcalinite': 120, 'DeltaP': 5}
-    vals = {}
-    for k in features:
-        try:
-            vals[k] = float(request.form.get(k, defaults[k])) if request.method == 'POST' else defaults[k]
-        except:
-            vals[k] = defaults[k]
-    vals['DeltaP'] = vals['Pression_Entree'] - vals['Pression_Sortie']
-    pred, colmatage, status, action, _ = predict_from_dict(vals)
-    if colmatage < 50:
-        color, bg, emoji = "#00c853", "#e8f5e9", "💎"
-        msg = "Excellent ! Continuez la production sans souci."
-        jours_restants = max(1, int((80 - colmatage) / 1.2))
-    elif colmatage < 80:
-        color, bg, emoji = "#ff8f00", "#fff8e1", "⚠️"
-        msg = "Attention ! Surveillez chaque jour et preparez le lavage."
-        jours_restants = max(1, int((80 - colmatage) / 1.2))
-    else:
-        color, bg, emoji = "#d50000", "#ffebee", "🚨"
-        msg = "URGENT ! Lavage chimique CIP necessaire AUJOURD'HUI !"
-        jours_restants = 0
-    hist = session.get('hist', [])
-    if request.method == 'POST':
-        hist.append({"p": round(pred, 1), "c": colmatage, "s": status})
-        hist = hist[-5:]
-        session['hist'] = hist
-    hist_html = "".join([f"<div class='hist-item'><b>{h['p']} bar</b> - {h['s']} - {h['c']}%</div>" for h in reversed(hist)]) if hist else "<p style='color:#999'>Aucune prediction pour l'instant</p>"
-    labels = {'Temperature': '🌡️ Temperature (°C)', 'Debit_Alimentation': '💧 Debit Alim.', 'Debit_Permeat': '💦 Debit Permeat', 'TDS': '🧂 TDS', 'pH': '⚗️ pH', 'Turbidite': '🌫️ Turbidite', 'Conductivite': '⚡ Conductivite', 'SDI': '📊 SDI', 'Chlore': '🧪 Chlore', 'Pression_Entree': '🔵 Press. Entree', 'Pression_Sortie': '🟢 Press. Sortie', 'Recovery': '♻️ Recovery', 'Rejet_Sel': '🧼 Rejet Sel', 'Age_Membrane': '⏳ Age Membrane', 'Jours_Depuis_CIP': '🧹 Jours depuis CIP', 'Pression_Osmotique': '🔬 Press. Osmotique', 'Durete': '🪨 Durete', 'Alcalinite': '💎 Alcalinite', 'DeltaP': '📈 Delta P (Auto)'}
-    inputs = ""
-    for k in features:
-        readonly = "readonly style='background:#eee'" if k == 'DeltaP' else ""
-        inputs += "<div class='input-box'><label>" + labels[k] + "</label><input name='" + k + "' value='" + str(vals[k]) + "' " + readonly + "></div>"
-    table_df = df.tail(8).round(2)
-    table_html = "<div class='table-wrap'><table class='table'><thead><tr>"
-    for c in table_df.columns:
-        table_html += f"<th>{c}</th>"
-    table_html += "</tr></thead><tbody>"
-    for _, row in table_df.iterrows():
-        table_html += "<tr>" + "".join([f"<td>{row[c]}</td>" for c in table_df.columns]) + "</tr>"
-    table_html += "</tbody></table></div>"
+    return redirect(url_for("dashboard"))
 
-    html = """
-    <html><head><title>FOUKA 1 - V3 SCADA</title><meta name="viewport" content="width=device-width,initial-scale=1">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&display=swap" rel="stylesheet">
-    <style>
-    *{box-sizing:border-box;font-family:'Poppins',Arial} body{margin:0;background:#eef2f7;color:#222}
-    .topbar{background:linear-gradient(90deg,#2979ff,#7c4dff);color:white;padding:12px 30px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:99}
-    .hero{background:#fff;text-align:center;padding:35px 20px 30px;border-bottom:1px solid #e0e0e0}
-    .hero h1{font-size:38px;margin:0;color:#1a237e}.hero p{color:#666}
-    .container{max-width:1150px;margin:20px auto 30px;background:#fff;border-radius:20px;padding:25px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
-    .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
-    .kpi{background:#f8f9ff;border:1px solid #eef0ff;border-radius:16px;padding:16px;text-align:center}
-    .kpi b{font-size:22px;display:block;color:#1a237e}.kpi span{font-size:11px;color:#888}
-    .main{display:grid;grid-template-columns:1.2fr 1fr;gap:20px;margin-top:20px}
-    .panel{background:#fff;border:1px solid #eef0ff;border-radius:18px;padding:20px}
-    .form-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
-    .input-box{background:#f8f9ff;padding:10px;border-radius:12px;border:1px solid #eef0ff}
-    .input-box label{font-size:11px;font-weight:700}.input-box input{width:100%;padding:9px;margin-top:4px;border:1px solid #ddd;border-radius:8px}
-    .btn{background:linear-gradient(90deg,#2979ff,#7c4dff);color:white;border:none;padding:15px;width:100%;border-radius:50px;font-size:17px;font-weight:800;cursor:pointer;margin-top:15px}
-    .gauge{width:220px;height:220px;border-radius:50%;margin:15px auto;display:flex;align-items:center;justify-content:center;background:conic-gradient(__COLOR__ 0% __COL__%, #eef0ff __COL__% 100%)}
-    .gauge-inner{width:170px;height:170px;background:white;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center}
-    .gauge-inner b{font-size:30px}.gauge-inner span{font-size:11px;color:#888}
-    .result-box{border-radius:16px;padding:16px;text-align:center;background:__BG__}
-    .action-box{background:#fff3cd;border:2px dashed #ff8f00;border-radius:12px;padding:12px;margin-top:10px;font-weight:700}
-    .hist-item{background:#f8f9ff;padding:8px 12px;border-radius:10px;margin:6px 0;font-size:13px;border-left:4px solid #2979ff}
-    .charts{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:20px}
-    .table-wrap{overflow-x:auto}.table{width:100%;font-size:12px;border-collapse:collapse;min-width:900px}
-    .table th{background:#2979ff;color:white;padding:10px}.table td{padding:6px;text-align:center;border-bottom:1px solid #eee}
-    .api-box{background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:15px;margin-top:20px;font-size:13px}
-    .eq-box{background:#f8f9ff;border:1px solid #eef0ff;border-radius:12px;padding:15px;margin-top:20px;font-size:14px;line-height:1.7}
-    .footer{text-align:center;color:#888;font-size:12px;padding:20px}
-    @media(max-width:800px){.kpis{grid-template-columns:1fr 1fr}.main{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr 1fr}.charts{grid-template-columns:1fr}.hero h1{font-size:28px}}
-    </style></head><body>
-    <div class="topbar"><b>💧 FOUKA 1</b><span>✨ IA V3 CONNECTEE SCADA • EN DIRECT</span><span><a href="/logout" style="color:white;text-decoration:none">🚪 Deconnexion</a></span></div>
-    <div class="hero"><h1>Prediction du Colmatage par IA</h1><p>Station Fouka 1 - Tipaza | Connectee au logiciel SCADA | 19 Parametres | Seuils : 50% / 80%</p></div>
-    <div class="container">
-    <div class="kpis">
-    <div class="kpi"><b>__R2__</b><span>PRECISION R²</span></div>
-    <div class="kpi"><b>__MAE__ bar</b><span>ERREUR MOYENNE</span></div>
-    <div class="kpi"><b>800</b><span>DONNEES</span></div>
-    <div class="kpi"><b>__JOURS__ j</b><span>AVANT LAVAGE</span></div>
-    <div class="kpi"><b>__COL__%</b><span>COLMATAGE ACTUEL</span></div>
-    </div>
-    <div class="main">
-    <div class="panel"><h3>🧪 Parametres de la Station</h3><form method="POST"><div class="form-grid">__INPUTS__</div><button class="btn">🔮 PREDIRE MAINTENANT →</button></form></div>
-    <div>
-    <div class="panel"><h3>🎯 Resultat IA</h3><div class="gauge"><div class="gauge-inner"><span>COLMATAGE</span><b>__COL__%</b><span style="color:__COLOR__">__STATUS__</span></div></div><div class="result-box"><div style="font-size:28px">__EMOJI__</div><b>Pression predite: __PRED__ bar</b><p style="font-size:13px">__MSG__</p></div><div class="action-box">👉 ACTION : __ACTION__</div></div>
-    <div class="panel" style="margin-top:15px"><h3>🕒 Historique</h3>__HIST__</div>
-    </div></div>
 
-    <div class="eq-box">
-    <h3>📐 Les Equations Reelles du Modele - Osmose Inverse</h3>
-    <p><b>1. Pression Osmotique (Van't Hoff) :</b> π = 0.00076 × TDS × (T + 273) / 298</p>
-    <p><b>2. Pression Nette Motrice (NDP) :</b> NDP = (P<sub>entree</sub> + P<sub>sortie</sub>) / 2 - P<sub>permeat</sub> - π<sub>moyenne</sub></p>
-    <p><b>3. Recovery :</b> Recovery (%) = Q<sub>permeat</sub> / Q<sub>alimentation</sub> × 100</p>
-    <p><b>4. Rejet de Sel :</b> Rejet (%) = (1 - TDS<sub>permeat</sub> / TDS<sub>alimentation</sub>) × 100</p>
-    <p><b>5. Flux de Permeat :</b> J<sub>w</sub> = Q<sub>permeat</sub> / S<sub>membrane</sub> &nbsp;|&nbsp; A = J<sub>w</sub> / NDP</p>
-    <p><b>6. Perte de Charge :</b> ΔP = P<sub>entree</sub> - P<sub>sortie</sub></p>
-    <p><b>7. Correction Temperature (ASTM D4516) :</b> TCF = exp[ 2700 × (1/298 - 1/(T + 273)) ]</p>
-    <p><b>8. Debit Normalise :</b> Q<sub>p,norm</sub> = Q<sub>p</sub> × (NDP<sub>ref</sub> / NDP) / TCF</p>
-    <p><b>9. Critere CIP (FilmTec) :</b> CIP si baisse de Q<sub>p,norm</sub> ≥ 10% OU hausse de ΔP ≥ 15%</p>
-    <p style="color:#666;font-size:13px">Le Random Forest predit la pression a partir de ces parametres physiques. La baisse de la permeabilite A et l'augmentation de ΔP indiquent le colmatage.</p>
-    </div>
+@app.route("/login", methods=["POST"])
+def login():
 
-    <div class="api-box"><h3>🔌 Connexion SCADA - Pour l'ingenieur de la station</h3><p><b>URL API :</b> https://fouka1predict.onrender.com/api/predict</p><p><b>Methode :</b> POST avec JSON : {"SDI": 3.2, "Jours_Depuis_CIP": 35, "Turbidite": 0.7, "Pression_Entree": 62, "Pression_Sortie": 56}</p><p><b>Reponse :</b> {"colmatage_%": 55, "action": "SURVEILLANCE - Preparer CIP"}</p><p><b>Test connexion :</b> https://fouka1predict.onrender.com/api/health</p></div>
+    password = request.form.get("password", "")
 
-    <div class="charts">
-    <div class="panel"><h4>🏆 Quels Parametres Causent le Colmatage ?</h4><canvas id="imp"></canvas></div>
-    <div class="panel"><h4>📈 Pression vs Temperature</h4><canvas id="c1"></canvas></div>
-    <div class="panel"><h4>📊 Pression vs SDI</h4><canvas id="c2"></canvas></div>
-    <div class="panel"><h4>🧹 Pression vs Jours depuis CIP</h4><canvas id="c3"></canvas></div>
-    </div>
-    <div class="panel" style="margin-top:20px"><h3>📋 Dernieres Donnees</h3>__TABLE__<br><center><a href="/download"><button style="background:#00c853;color:white;border:none;padding:12px 25px;border-radius:50px;font-weight:700;cursor:pointer">⬇️ Telecharger CSV Complet</button></a></center></div>
-    </div><div class="footer">PFE 2026 - Fouka 1 V3 Connectee SCADA | Tipaza - Algerie</div>
-    <script>
-    var temp=__TEMP__; var press=__PRESS__; var sdi=__SDI__; var cip=__CIP__;
-    function pts(a,b){var r=[];for(var i=0;i<a.length;i++){r.push({x:a[i],y:b[i]})}return r}
-    function scatter(id,label,x){
-      var ds={}; ds.label=label; ds.data=pts(x,press); ds.backgroundColor='#2979ff';
-      var cfg={}; cfg.type='scatter'; cfg.data={}; cfg.data.datasets=[ds];
-      new Chart(document.getElementById(id),cfg);
-    }
-    var dsImp={}; dsImp.label='Importance %'; dsImp.data=__IMP_V__; dsImp.backgroundColor='#7c4dff';
-    var cfgImp={}; cfgImp.type='bar'; cfgImp.data={}; cfgImp.data.labels=__IMP_L__; cfgImp.data.datasets=[dsImp]; cfgImp.options={indexAxis:'y'};
-    new Chart(document.getElementById('imp'),cfgImp);
-    scatter('c1','Temp vs Press',temp);
-    scatter('c2','SDI vs Press',sdi);
-    scatter('c3','CIP vs Press',cip);
-    </script></body></html>
-    """
-    html = html.replace("__R2__", f"{r2:.3f}").replace("__MAE__", f"{mae:.2f}").replace("__INPUTS__", inputs).replace("__COLOR__", color).replace("__BG__", bg).replace("__EMOJI__", emoji).replace("__PRED__", f"{pred:.1f}").replace("__STATUS__", status).replace("__COL__", f"{colmatage}").replace("__MSG__", msg).replace("__ACTION__", action).replace("__JOURS__", str(jours_restants)).replace("__HIST__", hist_html).replace("__TABLE__", table_html).replace("__TEMP__", json.dumps(df['Temperature'].round(1).tolist()[:200])).replace("__PRESS__", json.dumps(df['Pression'].round(1).tolist()[:200])).replace("__SDI__", json.dumps(df['SDI'].round(2).tolist()[:200])).replace("__CIP__", json.dumps(df['Jours_Depuis_CIP'].round(0).tolist()[:200])).replace("__IMP_L__", imp_labels).replace("__IMP_V__", imp_values)
-    return render_template_string(html)
+    if password == APP_PASSWORD:
+        session["logged_in"] = True
+        return redirect(url_for("dashboard"))
 
-if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host='0.0.0.0', port=port)
+    return render_template_string(
+        TEMPLATE,
+        logged_in=False,
+        error="Mot de passe incorrect."
+    )
+
+
+@app.route("/app")
+def dashboard():
+
+    if not session.get("logged_in"):
+        return render_template_string(
+            TEMPLATE,
+            logged_in=False,
+            error=None
+        )
+
+    return render_dashboard()
+
+
+@app.route("/logout")
+def logout():
+
+    session.clear()
+    return redirect(url_for("dashboard"))
+
+
+# --------------------------------------------------
+# HYDRAULIC CALCULATIONS
+# --------------------------------------------------
+
+@app.route("/calculate/hydraulics", methods=["POST"])
+def calculate_hydraulics():
+
+    if not session.get("logged_in"):
+        return redirect(url_for("dashboard"))
+
+    try:
+
+        qf = float(request.form["qf"])
+        qp = float(request.form["qp"])
+        pf = float(request.form["pf"])
+        pc = float(request.form["pc"])
+
+        if qf <= 0:
+            raise ValueError("Le débit d'alimentation doit être positif.")
+
+        if qp < 0 or qp > qf:
+            raise ValueError("Le débit de perméat doit être compris entre 0 et Qf.")
+
+        qc = qf - qp
+        recovery = (qp / qf) * 100
+        dp = pf - pc
+
+        result = {
+            "qc": round(qc, 2),
+            "recovery": round(recovery, 2),
+            "dp": round(dp, 2)
+        }
+
+        return render_dashboard(hydraulic_result=result)
+
+    except Exception as error:
+
+        return render_dashboard(
+            hydraulic_error="Erreur de calcul : " + str(error)
+        )
+
+
+# --------------------------------------------------
+# MEMBRANE CALCULATIONS
+# --------------------------------------------------
+
+@app.route("/calculate/membrane", methods=["POST"])
+def calculate_membrane():
+
+    if not session.get("logged_in"):
+        return redirect(url_for("dashboard"))
+
+    try:
+
+        permeate = float(request.form["permeate"])
+        area = float(request.form["area"])
+        ndp = float(request.form["ndp"])
+        tdsf = float(request.form["tdsf"])
+        tdsp = float(request.form["tdsp"])
+
+        if permeate < 0 or area <= 0 or ndp <= 0:
+            raise ValueError("Vérifiez les valeurs du débit, de la surface et de la NDP.")
+
+        if tdsf <= 0 or tdsp < 0 or tdsp > tdsf:
+            raise ValueError("Vérifiez les concentrations TDS.")
+
+        flux = (permeate * 1000) / area
+        permeability = flux / ndp
+        rejection = (1 - tdsp / tdsf) * 100
+
+        result = {
+            "flux": round(flux, 3),
+            "permeability": round(permeability, 3),
+            "rejection": round(rejection, 3)
+        }
+
+        return render_dashboard(membrane_result=result)
+
+    except Exception as error:
+
+        return render_dashboard(
+            membrane_error="Erreur de calcul : " + str(error)
+        )
+
+
+# --------------------------------------------------
+# RANDOM FOREST PREDICTION
+# --------------------------------------------------
+
+@app.route("/predict", methods=["POST"])
+def predict():
+
+    if not session.get("logged_in"):
+        return redirect(url_for("dashboard"))
+
+    if model is None:
+        return render_dashboard(
+            prediction_error="Le modèle Random Forest est indisponible."
+        )
+
+    try:
+
+        values = {}
+
+        for feature in FEATURES:
+            values[feature] = float(request.form[feature])
+
+        if values["Days_since_CIP"] < 0 or values["Membrane_Age"] < 0:
+            raise ValueError("Les durées ne peuvent pas être négatives.")
+
+        if values["SDI"] < 0 or values["Turbidity"] < 0:
+            raise ValueError("SDI et turbidité doivent être positifs ou nuls.")
+
+        input_data = pd.DataFrame(
+            [values],
+            columns=FEATURES
+        )
+
+        prediction = float(model.predict(input_data)[0])
+
+        prediction = round(prediction, 2)
+
+        history = session.get("history", [])
+
+        history.insert(0, {
+            "prediction": prediction,
+            "values": values
+        })
+
+        session["history"] = history[:5]
+
+        return render_dashboard(
+            prediction_result=prediction
+        )
+
+    except Exception as error:
+
+        return render_dashboard(
+            prediction_error="Erreur de prédiction : " + str(error)
+        )
+
+
+# --------------------------------------------------
+# CSV DOWNLOAD
+# --------------------------------------------------
+
+@app.route("/download")
+def download():
+
+    if not session.get("logged_in"):
+        return redirect(url_for("dashboard"))
+
+    output = io.BytesIO()
+
+    csv_data = demo_data.to_csv(
+        index=False,
+        sep=";",
+        decimal=","
+    )
+
+    output.write(csv_data.encode("utf-8-sig"))
+    output.seek(0)
+
+    return send_file(
+        output,
+        mimetype="text/csv",
+        as_attachment=True,
+        download_name="FOUKA1_donnees_synthetiques.csv"
+    )
+
+
+# --------------------------------------------------
+# API
+# --------------------------------------------------
+
+@app.route("/api/health")
+def api_health():
+
+    return jsonify({
+        "status": "online",
+        "project": "FOUKA 1",
+        "model_loaded": model is not None,
+        "data_type": "Synthetic educational data"
+    })
+
+
+@app.route("/api/predict", methods=["POST"])
+def api_predict():
+
+    if model is None:
+        return jsonify({
+            "error": "Model not available"
+        }), 503
+
+    try:
+
+        values = request.get_json(force=True)
+
+        input_data = pd.DataFrame(
+            [[float(values[name]) for name in FEATURES]],
+            columns=FEATURES
+        )
+
+        prediction = float(model.predict(input_data)[0])
+
+        return jsonify({
+            "Fouling_Index": round(prediction, 2),
+            "unit": "Synthetic index, not a real fouling percentage",
+            "data_type": "Synthetic educational data"
+        })
+
+    except Exception as error:
+
+        return jsonify({
+            "error": str(error)
+        }), 400
+
+
+# --------------------------------------------------
+# RUN APPLICATION
+# --------------------------------------------------
+
+if __name__ == "__main__":
+
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
+    )
