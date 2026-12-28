@@ -1,0 +1,23 @@
+{
+  "project": "FOUKA 1",
+  "model": "Random Forest Regressor",
+  "target": "Fouling_Index",
+  "data_type": "Synthetic educational data",
+  "n_samples": 500,
+  "n_features": 6,
+  "test_size": 0.20,
+  "random_state": 42,
+  "metrics": {
+    "R2": 0.825,
+    "MAE": 3.671,
+    "RMSE": 4.762
+  },
+  "features": [
+    "Temperature",
+    "SDI",
+    "Turbidity",
+    "Pressure_Drop",
+    "Days_since_CIP",
+    "Membrane_Age"
+  ]
+}
