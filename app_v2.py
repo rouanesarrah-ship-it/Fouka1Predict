@@ -36,6 +36,7 @@ def login():
         <title>Connexion - FOUKA 1</title>
         <style>
           
+<style>
 :root {
     --navy: #102f50;
     --blue: #1769aa;
@@ -60,6 +61,7 @@ body {
     color: var(--text);
 }
 
+/* SIDEBAR */
 .sidebar {
     width: 255px;
     height: 100vh;
@@ -118,6 +120,7 @@ body {
     border-left: 3px solid var(--cyan);
 }
 
+/* MAIN CONTENT */
 .main {
     margin-left: 255px;
     padding: 32px 38px;
@@ -154,6 +157,7 @@ body {
     white-space: nowrap;
 }
 
+/* HERO */
 .hero {
     background: linear-gradient(120deg, #102f50, #1769aa 70%, #20aebc);
     color: white;
@@ -166,7 +170,6 @@ body {
 .hero h1 {
     margin: 0 0 12px;
     font-size: 27px;
-    letter-spacing: .2px;
 }
 
 .hero p {
@@ -176,6 +179,94 @@ body {
     max-width: 680px;
 }
 
+/* CIRCULAR INDICATORS */
+.indicators-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
+    margin: 25px 0;
+    width: 100%;
+    visibility: visible;
+    opacity: 1;
+}
+
+.indicator-card {
+    display: block;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 22px 12px;
+    text-align: center;
+    box-shadow: var(--shadow);
+    transition: transform .2s;
+}
+
+.indicator-card:hover {
+    transform: translateY(-4px);
+}
+
+.indicator-card h3 {
+    color: var(--navy);
+    font-size: 14px;
+    min-height: 36px;
+}
+
+.gauge {
+    width: 125px;
+    height: 125px;
+    border-radius: 50%;
+    margin: 18px auto;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    visibility: visible;
+}
+
+.gauge-green {
+    background: conic-gradient(
+        var(--green) 0deg 270deg,
+        #e8f1ed 270deg 360deg
+    );
+}
+
+.gauge-orange {
+    background: conic-gradient(
+        #f0a43a 0deg 220deg,
+        #f5eee3 220deg 360deg
+    );
+}
+
+.gauge-red {
+    background: conic-gradient(
+        #df5b5b 0deg 190deg,
+        #f5e8e8 190deg 360deg
+    );
+}
+
+.gauge::before {
+    content: "";
+    position: absolute;
+    width: 94px;
+    height: 94px;
+    background: white;
+    border-radius: 50%;
+}
+
+.gauge-value {
+    position: relative;
+    z-index: 1;
+    font-size: 21px;
+    font-weight: 800;
+    color: var(--navy);
+}
+
+.indicator-card p {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* STATISTICS CARDS */
 .cards {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -183,7 +274,8 @@ body {
     margin-bottom: 25px;
 }
 
-.card, .panel {
+.card,
+.panel {
     background: white;
     padding: 23px;
     border-radius: 16px;
@@ -215,6 +307,7 @@ body {
     font-size: 11px;
 }
 
+/* PANELS AND GRIDS */
 .panel {
     margin-bottom: 24px;
     padding: 27px;
@@ -226,18 +319,14 @@ body {
     font-size: 17px;
 }
 
-.grid2 {
+.grid2,
+.form-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 21px;
 }
 
-.form-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 19px;
-}
-
+/* FORMS */
 input {
     width: 100%;
     padding: 13px 14px;
@@ -261,7 +350,9 @@ label {
     color: #526a80;
 }
 
-button, .btn {
+/* BUTTONS */
+button,
+.btn {
     border: none;
     background: linear-gradient(110deg, #1769aa, #159eae);
     color: white;
@@ -276,11 +367,13 @@ button, .btn {
     transition: .2s;
 }
 
-button:hover, .btn:hover {
+button:hover,
+.btn:hover {
     transform: translateY(-2px);
     box-shadow: 0 7px 18px rgba(23, 105, 170, .2);
 }
 
+/* RESULTS */
 .result {
     background: linear-gradient(120deg, #eaf5fd, #edfbfa);
     padding: 25px;
@@ -308,6 +401,7 @@ button:hover, .btn:hover {
     border-left: 4px solid #e6b84e;
 }
 
+/* TABLES */
 table {
     width: 100%;
     border-collapse: collapse;
@@ -317,7 +411,8 @@ table {
     overflow: hidden;
 }
 
-th, td {
+th,
+td {
     padding: 14px;
     border-bottom: 1px solid var(--border);
     text-align: left;
@@ -337,6 +432,7 @@ canvas {
     max-width: 100%;
 }
 
+/* FOOTER */
 footer {
     text-align: center;
     color: var(--muted);
@@ -345,9 +441,11 @@ footer {
     line-height: 1.8;
 }
 
+/* RESPONSIVE DESIGN */
 @media(max-width:1100px) {
-    .cards {
-        grid-template-columns: repeat(2, 1fr);
+    .cards,
+    .indicators-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -357,112 +455,34 @@ footer {
         height: auto;
         position: relative;
     }
+
     .main {
         margin-left: 0;
         padding: 20px;
     }
-    .grid2 {
+
+    .grid2,
+    .form-grid {
         grid-template-columns: 1fr;
     }
 }
 
 @media(max-width:550px) {
-    .cards, .form-grid {
+    .cards,
+    .indicators-grid {
         grid-template-columns: 1fr;
     }
+
     .topbar {
         align-items: flex-start;
         flex-direction: column;
     }
+
     .hero {
         padding: 23px;
     }
 }
-/* FOUKA 1 - CIRCULAR INDICATORS */
-
-.indicators-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 20px;
-    margin: 25px 0;
-}
-
-.indicator-card {
-    background: #ffffff;
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    padding: 22px 12px;
-    text-align: center;
-    box-shadow: var(--shadow);
-    transition: transform .2s;
-}
-
-.indicator-card:hover {
-    transform: translateY(-4px);
-}
-
-.indicator-card h3 {
-    color: var(--navy);
-    font-size: 14px;
-    min-height: 36px;
-}
-
-.gauge {
-    width: 125px;
-    height: 125px;
-    border-radius: 50%;
-    margin: 18px auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-}
-
-.gauge-green {
-    background: conic-gradient(var(--green) 0deg 270deg, #e8f1ed 270deg 360deg);
-}
-
-.gauge-orange {
-    background: conic-gradient(#f0a43a 0deg 220deg, #f5eee3 220deg 360deg);
-}
-
-.gauge-red {
-    background: conic-gradient(#df5b5b 0deg 190deg, #f5e8e8 190deg 360deg);
-}
-
-.gauge::before {
-    content: "";
-    position: absolute;
-    width: 94px;
-    height: 94px;
-    background: white;
-    border-radius: 50%;
-}
-
-.gauge-value {
-    position: relative;
-    z-index: 1;
-    font-size: 21px;
-    font-weight: 800;
-    color: var(--navy);
-}
-
-.indicator-card p {
-    color: var(--muted);
-    font-size: 11px;
-}
-
-@media(max-width:1100px) {
-    .indicators-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media(max-width:550px) {
-    .indicators-grid {
-        grid-template-columns: 1fr;
-    }
-}
+</style>
 
         </style>
     </head>
