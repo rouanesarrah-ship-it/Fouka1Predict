@@ -1016,7 +1016,7 @@ footer {
 
 <footer>
 FOUKA 1 | Plateforme expérimentale d'intelligence artificielle
-<br>Master 2 – Hydraulique et dessalement
+<br>Master 2 – Ressources en hydraulique
 </footer>
 
 </main>
