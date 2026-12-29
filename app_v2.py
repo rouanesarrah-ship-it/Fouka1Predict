@@ -5,10 +5,68 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from flask import Flask, request, render_template_string, send_file
+from flask import Flask, request, render_template_string, send_file, session, redirect
 from sklearn.ensemble import RandomForestRegressor
 
-app = Flask(__name__)
+app = Flask(__name__) 
+app.secret_key = os.environ.get("SECRET_KEY")
+
+@app.before_request
+def require_login():
+    if request.endpoint in ("login", "static"):
+        return None
+    if not session.get("authenticated"):
+        return redirect("/login")
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = ""
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        if os.environ.get("LOGIN_PASSWORD") and password == os.environ.get("LOGIN_PASSWORD"):
+            session["authenticated"] = True
+            return redirect("/")
+        error = "Mot de passe incorrect."
+
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html lang="fr">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Connexion - FOUKA 1</title>
+        <style>
+            body {font-family:Arial;background:#edf5fc;display:flex;
+                  justify-content:center;align-items:center;min-height:100vh;}
+            .box {background:white;padding:35px;border-radius:15px;
+                  width:320px;box-shadow:0 4px 20px #ccd9e5;}
+            h2 {color:#1769aa;text-align:center;}
+            input,button {width:100%;padding:12px;margin-top:15px;
+                          box-sizing:border-box;border-radius:7px;}
+            input {border:1px solid #ddd;}
+            button {background:#1769aa;color:white;border:0;cursor:pointer;}
+            .error {color:#c0392b;text-align:center;}
+        </style>
+    </head>
+    <body>
+        <div class="box">
+            <h2>FOUKA 1</h2>
+            <p>Connexion à la plateforme</p>
+            <form method="POST">
+                <input type="password" name="password"
+                       placeholder="Mot de passe" required>
+                <button type="submit">Se connecter</button>
+            </form>
+            <p class="error">{{ error }}</p>
+        </div>
+    </body>
+    </html>
+    """, error=error)
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
 
 # --------------------------------------------------
 # CONFIGURATION
