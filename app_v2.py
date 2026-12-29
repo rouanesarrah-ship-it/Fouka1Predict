@@ -378,6 +378,91 @@ footer {
         padding: 23px;
     }
 }
+/* FOUKA 1 - CIRCULAR INDICATORS */
+
+.indicators-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
+    margin: 25px 0;
+}
+
+.indicator-card {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 22px 12px;
+    text-align: center;
+    box-shadow: var(--shadow);
+    transition: transform .2s;
+}
+
+.indicator-card:hover {
+    transform: translateY(-4px);
+}
+
+.indicator-card h3 {
+    color: var(--navy);
+    font-size: 14px;
+    min-height: 36px;
+}
+
+.gauge {
+    width: 125px;
+    height: 125px;
+    border-radius: 50%;
+    margin: 18px auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+}
+
+.gauge-green {
+    background: conic-gradient(var(--green) 0deg 270deg, #e8f1ed 270deg 360deg);
+}
+
+.gauge-orange {
+    background: conic-gradient(#f0a43a 0deg 220deg, #f5eee3 220deg 360deg);
+}
+
+.gauge-red {
+    background: conic-gradient(#df5b5b 0deg 190deg, #f5e8e8 190deg 360deg);
+}
+
+.gauge::before {
+    content: "";
+    position: absolute;
+    width: 94px;
+    height: 94px;
+    background: white;
+    border-radius: 50%;
+}
+
+.gauge-value {
+    position: relative;
+    z-index: 1;
+    font-size: 21px;
+    font-weight: 800;
+    color: var(--navy);
+}
+
+.indicator-card p {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+@media(max-width:1100px) {
+    .indicators-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media(max-width:550px) {
+    .indicators-grid {
+        grid-template-columns: 1fr;
+    }
+}
 
         </style>
     </head>
@@ -836,6 +921,41 @@ footer {
     Plateforme expérimentale d'analyse hydraulique et de prédiction
     de l'indice de colmatage des membranes par intelligence artificielle.
     </p>
+</div>
+<div class="indicators-grid">
+
+    <div class="indicator-card">
+        <h3>Taux de récupération</h3>
+        <div class="gauge gauge-green">
+            <div class="gauge-value">45%</div>
+        </div>
+        <p>Valeur illustrative</p>
+    </div>
+
+    <div class="indicator-card">
+        <h3>Pression différentielle</h3>
+        <div class="gauge gauge-orange">
+            <div class="gauge-value">3 bar</div>
+        </div>
+        <p>Valeur illustrative</p>
+    </div>
+
+    <div class="indicator-card">
+        <h3>Flux membranaire</h3>
+        <div class="gauge gauge-red">
+            <div class="gauge-value">11.25</div>
+        </div>
+        <p>L/m²/h – Valeur illustrative</p>
+    </div>
+
+    <div class="indicator-card">
+        <h3>Rejet apparent des sels</h3>
+        <div class="gauge gauge-green">
+            <div class="gauge-value">99.43%</div>
+        </div>
+        <p>Valeur illustrative</p>
+    </div>
+
 </div>
 
 <div class="cards">
